@@ -1,0 +1,154 @@
+{
+  "operator_versions": [
+    {
+      "operator_name": "ctr_seq_v1",
+      "version_tag": "v1.0.0",
+      "effective_from_ms": 1700000000000,
+      "effective_to_ms": 1700003600000,
+      "lookback_ms": 1800000,
+      "max_seq_len": 12,
+      "recency_half_life_ms": 300000,
+      "dwell_clip_z": 4.0,
+      "prior_strength_m": 20.0
+    }
+  ],
+  "prior_hierarchy": [
+    {
+      "entity_level": "category",
+      "entity_id": "cat_ecommerce",
+      "parent_level": "global",
+      "parent_id": "global",
+      "impressions": 20000,
+      "clicks": 840,
+      "updated_ts_ms": 1700000000000
+    },
+    {
+      "entity_level": "category",
+      "entity_id": "cat_gaming",
+      "parent_level": "global",
+      "parent_id": "global",
+      "impressions": 15000,
+      "clicks": 360,
+      "updated_ts_ms": 1700000000000
+    },
+    {
+      "entity_level": "advertiser",
+      "entity_id": "adv_alpha",
+      "parent_level": "category",
+      "parent_id": "cat_ecommerce",
+      "impressions": 4000,
+      "clicks": 200,
+      "updated_ts_ms": 1700000000000
+    },
+    {
+      "entity_level": "campaign",
+      "entity_id": "cmp_autumn_sale",
+      "parent_level": "advertiser",
+      "parent_id": "adv_alpha",
+      "impressions": 1200,
+      "clicks": 72,
+      "updated_ts_ms": 1700000000000
+    },
+    {
+      "entity_level": "ad",
+      "entity_id": "ad_shoe_01",
+      "parent_level": "campaign",
+      "parent_id": "cmp_autumn_sale",
+      "impressions": 300,
+      "clicks": 21,
+      "updated_ts_ms": 1700000000000
+    }
+  ],
+  "events": [
+    {
+      "event_id": "ev_001",
+      "channel_id": "feed_main",
+      "user_id": "u_1001",
+      "ad_id": "ad_shoe_01",
+      "campaign_id": "cmp_autumn_sale",
+      "advertiser_id": "adv_alpha",
+      "category_id": "cat_ecommerce",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000100000,
+      "ingest_ts_ms": 1700000100200,
+      "dwell_ms": 1450.0,
+      "bid_cpm": 18.5
+    },
+    {
+      "event_id": "ev_002",
+      "channel_id": "feed_main",
+      "user_id": "u_1001",
+      "ad_id": "ad_shoe_01",
+      "campaign_id": "cmp_autumn_sale",
+      "advertiser_id": "adv_alpha",
+      "category_id": "cat_ecommerce",
+      "event_kind": "click",
+      "event_ts_ms": 1700000120000,
+      "ingest_ts_ms": 1700000120300,
+      "dwell_ms": 4820.0,
+      "bid_cpm": 18.5
+    },
+    {
+      "event_id": "ev_003",
+      "channel_id": "feed_main",
+      "user_id": "u_1001",
+      "ad_id": "ad_bag_02",
+      "campaign_id": "cmp_autumn_sale",
+      "advertiser_id": "adv_alpha",
+      "category_id": "cat_ecommerce",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000180000,
+      "ingest_ts_ms": 1700000180150,
+      "dwell_ms": 2100.0,
+      "bid_cpm": 15.0
+    },
+    {
+      "event_id": "ev_004",
+      "channel_id": "feed_main",
+      "user_id": "u_1002",
+      "ad_id": "ad_rpg_09",
+      "campaign_id": "cmp_launch_q4",
+      "advertiser_id": "adv_beta_cold",
+      "category_id": "cat_gaming",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000240000,
+      "ingest_ts_ms": 1700000240100,
+      "dwell_ms": 980.0,
+      "bid_cpm": 12.2
+    },
+    {
+      "event_id": "ev_005",
+      "channel_id": "feed_main",
+      "user_id": "u_1001",
+      "ad_id": "ad_shoe_01",
+      "campaign_id": "cmp_autumn_sale",
+      "advertiser_id": "adv_alpha",
+      "category_id": "cat_ecommerce",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000300000,
+      "ingest_ts_ms": 1700000300400,
+      "dwell_ms": 3350.0,
+      "bid_cpm": 19.0
+    }
+  ],
+  "requests": [
+    {
+      "request_id": "req_norm_01",
+      "user_id": "u_1001",
+      "ad_id": "ad_shoe_01",
+      "campaign_id": "cmp_autumn_sale",
+      "advertiser_id": "adv_alpha",
+      "category_id": "cat_ecommerce",
+      "request_ts_ms": 1700000360000
+    },
+    {
+      "request_id": "req_norm_02",
+      "user_id": "u_1002",
+      "ad_id": "ad_rpg_09",
+      "campaign_id": "cmp_launch_q4",
+      "advertiser_id": "adv_beta_cold",
+      "category_id": "cat_gaming",
+      "request_ts_ms": 1700000360000
+    }
+  ]
+}

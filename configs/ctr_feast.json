@@ -1,0 +1,21 @@
+{
+  "service_name": "realtime_ctr_feast",
+  "window_bucket_ms": 60000,
+  "default_allowed_lateness_ms": 120000,
+  "max_quarantine_replay_lag_ms": 86400000,
+  "default_operator": {
+    "operator_name": "ctr_seq_v1",
+    "version_tag": "v1.0.0",
+    "effective_from_ms": 1700000000000,
+    "effective_to_ms": 1700003600000,
+    "lookback_ms": 1800000,
+    "max_seq_len": 12,
+    "recency_half_life_ms": 300000,
+    "dwell_clip_z": 4.0,
+    "prior_strength_m": 20.0
+  },
+  "global_prior_ctr": 0.032,
+  "global_prior_strength": 50.0,
+  "coldstart_min_impressions": 15,
+  "lineage_manifest_filename": "feast_lineage_manifest.json"
+}

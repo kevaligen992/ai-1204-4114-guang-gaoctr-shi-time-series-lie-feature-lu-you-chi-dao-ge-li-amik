@@ -1,0 +1,17 @@
+"""Module M6: CTR feature-batch packager with dynamic padding mask and batch-vs-single parity."""
+
+from realtime_ctr_feast.ctr_batch_packager.contracts import (
+    AssembledCtrBatch,
+    CtrFeatureRow,
+    PaddedSequenceTensor,
+    ParityCheckSummary,
+)
+from realtime_ctr_feast.ctr_batch_packager.service import CtrBatchPackagerService
+
+__all__ = [
+    "AssembledCtrBatch",
+    "CtrBatchPackagerService",
+    "CtrFeatureRow",
+    "PaddedSequenceTensor",
+    "ParityCheckSummary",
+]

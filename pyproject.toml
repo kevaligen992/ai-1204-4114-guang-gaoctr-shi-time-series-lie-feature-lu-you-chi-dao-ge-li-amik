@@ -1,0 +1,13 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "realtime-ctr-feast"
+version = "0.1.0"
+description = "Ad CTR online real-time sequence feature version routing, late-click quarantine, and cold-start Bayesian prior fallback service."
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+realtime-ctr-feast = "realtime_ctr_feast.cli:main"

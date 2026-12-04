@@ -1,0 +1,161 @@
+{
+  "scenario": "degraded_ctr_edge_cases",
+  "operator_spec": {
+    "operator_name": "ctr_seq_degraded",
+    "version_tag": "v1.0.0",
+    "effective_from_ms": 1700000000000,
+    "effective_to_ms": 1700003600000,
+    "lookback_ms": 1800000,
+    "max_seq_len": 10,
+    "recency_half_life_ms": 300000,
+    "dwell_clip_z": 4.0,
+    "prior_strength_m": 25.0
+  },
+  "conflicting_operator_bait": {
+    "operator_name": "ctr_seq_degraded",
+    "version_tag": "v1.1.0-overlap",
+    "effective_from_ms": 1700003000000,
+    "effective_to_ms": 1700006000000,
+    "lookback_ms": 1800000,
+    "max_seq_len": 10,
+    "recency_half_life_ms": 300000,
+    "dwell_clip_z": 4.0,
+    "prior_strength_m": 25.0
+  },
+  "prior_hierarchy": [
+    {
+      "entity_level": "category",
+      "entity_id": "cat_new_vertical",
+      "parent_level": "global",
+      "parent_id": "global",
+      "impressions": 100,
+      "clicks": 0,
+      "updated_ts_ms": 1700000000000
+    },
+    {
+      "entity_level": "advertiser",
+      "entity_id": "adv_zero_click",
+      "parent_level": "category",
+      "parent_id": "cat_new_vertical",
+      "impressions": 20,
+      "clicks": 0,
+      "updated_ts_ms": 1700000000000
+    }
+  ],
+  "events": [
+    {
+      "event_id": "deg_offset_1",
+      "channel_id": "feed_deg",
+      "user_id": "u_offset",
+      "ad_id": "ad_offset_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_deg",
+      "category_id": "cat_new_vertical",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000120000,
+      "ingest_ts_ms": 1700000120050,
+      "dwell_ms": 1000000001.0,
+      "bid_cpm": 10.0
+    },
+    {
+      "event_id": "deg_offset_2",
+      "channel_id": "feed_deg",
+      "user_id": "u_offset",
+      "ad_id": "ad_offset_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_deg",
+      "category_id": "cat_new_vertical",
+      "event_kind": "click",
+      "event_ts_ms": 1700000180000,
+      "ingest_ts_ms": 1700000180050,
+      "dwell_ms": 1000000002.0,
+      "bid_cpm": 10.0
+    },
+    {
+      "event_id": "deg_offset_3",
+      "channel_id": "feed_deg",
+      "user_id": "u_offset",
+      "ad_id": "ad_offset_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_deg",
+      "category_id": "cat_new_vertical",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000240000,
+      "ingest_ts_ms": 1700000240050,
+      "dwell_ms": 1000000003.0,
+      "bid_cpm": 10.0
+    },
+    {
+      "event_id": "deg_const_1",
+      "channel_id": "feed_deg",
+      "user_id": "u_const",
+      "ad_id": "ad_const_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_zero_click",
+      "category_id": "cat_new_vertical",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000180000,
+      "ingest_ts_ms": 1700000180100,
+      "dwell_ms": 2500.0,
+      "bid_cpm": 8.0
+    },
+    {
+      "event_id": "deg_const_2",
+      "channel_id": "feed_deg",
+      "user_id": "u_const",
+      "ad_id": "ad_const_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_zero_click",
+      "category_id": "cat_new_vertical",
+      "event_kind": "impression",
+      "event_ts_ms": 1700000240000,
+      "ingest_ts_ms": 1700000240100,
+      "dwell_ms": 2500.0,
+      "bid_cpm": 8.0
+    },
+    {
+      "event_id": "deg_future_leak_click",
+      "channel_id": "feed_deg",
+      "user_id": "u_offset",
+      "ad_id": "ad_offset_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_deg",
+      "category_id": "cat_new_vertical",
+      "event_kind": "click",
+      "event_ts_ms": 1700000400000,
+      "ingest_ts_ms": 1700000400010,
+      "dwell_ms": 999999.0,
+      "bid_cpm": 10.0
+    }
+  ],
+  "requests": [
+    {
+      "request_id": "req_deg_offset_future",
+      "user_id": "u_offset",
+      "ad_id": "ad_offset_1",
+      "campaign_id": "cmp_deg",
+      "advertiser_id": "adv_deg",
+      "category_id": "cat_new_vertical",
+      "request_ts_ms": 1700000300000
+    },
+    {
+      "request_id": "req_deg_zero_click_cold",
+      "user_id": "u_const",
+      "ad_id": "ad_brand_new_999",
+      "campaign_id": "cmp_brand_new",
+      "advertiser_id": "adv_zero_click",
+      "category_id": "cat_new_vertical",
+      "request_ts_ms": 1700000300000
+    },
+    {
+      "request_id": "req_deg_empty_seq",
+      "user_id": "u_never_seen",
+      "ad_id": "ad_brand_new_999",
+      "campaign_id": "cmp_brand_new",
+      "advertiser_id": "adv_unknown",
+      "category_id": "cat_unknown",
+      "request_ts_ms": 1700000300000
+    }
+  ],
+  "empty_positive_eval_labels": [0, 0, 0]
+}
