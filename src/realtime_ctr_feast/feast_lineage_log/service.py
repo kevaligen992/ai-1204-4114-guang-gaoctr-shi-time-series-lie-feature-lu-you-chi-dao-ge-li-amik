@@ -49,8 +49,14 @@ class FeastLineageLogService:
         self,
         batch: AssembledCtrBatch,
         created_at_ms: int | None = None,
+        conn: sqlite3.Connection | None = None,
     ) -> LineageCommitRecord:
-        """Capture live watermarks, quarantine summary, and operator version into a chained WAL commit."""
+        """Capture live watermarks, quarantine summary, and operator version into a chained WAL commit.
+
+        When ``conn`` is supplied (an already-open write transaction), the commit
+        participates in that transaction so a caller can atomically bind other
+        mutations (e.g. withdrawal recalculation) to the same lineage write.
+        """
         checkpoints = self._intake.list_checkpoints()
         wm_snapshot = {ch: cp.watermark_ms for ch, cp in checkpoints.items()}
         quarantine_snapshot = self._quarantine.get_audit_snapshot().to_dict()
@@ -63,63 +69,80 @@ class FeastLineageLogService:
         )
         ts_ms = int(created_at_ms) if created_at_ms is not None else int(time.time() * 1000)
 
-        with self._db.transaction() as conn:
-            head_row = conn.execute(
-                """
-                SELECT lineage_hash
-                FROM feast_lineage_commits
-                ORDER BY commit_seq DESC
-                LIMIT 1
-                """
-            ).fetchone()
-            prev_hash = (
-                str(head_row["lineage_hash"])
-                if head_row is not None
-                else GENESIS_LINEAGE_HASH
-            )
-            lineage_hash = compute_lineage_hash(
-                batch_id=batch.batch_id,
-                operator_name=batch.operator_name,
-                operator_version=batch.operator_version,
-                config_hash=effective_hash,
-                request_count=len(batch.rows),
-                future_leak_blocked_count=batch.total_future_leak_blocked,
-                quarantined_excluded_count=batch.total_quarantined_excluded,
-                coldstart_fallback_count=batch.coldstart_fallback_count,
-                watermarks_snapshot=wm_snapshot,
-                quarantine_snapshot=quarantine_snapshot,
-                batch_fingerprint=batch.batch_fingerprint,
-                prev_lineage_hash=prev_hash,
-            )
-            cur = conn.execute(
-                """
-                INSERT INTO feast_lineage_commits (
-                    batch_id, operator_name, operator_version, config_hash,
-                    request_count, future_leak_blocked_count,
-                    quarantined_excluded_count, coldstart_fallback_count,
-                    watermarks_json, quarantine_snapshot_json,
-                    batch_fingerprint, prev_lineage_hash, lineage_hash,
-                    created_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    batch.batch_id,
-                    batch.operator_name,
-                    batch.operator_version,
-                    effective_hash,
-                    len(batch.rows),
-                    batch.total_future_leak_blocked,
-                    batch.total_quarantined_excluded,
-                    batch.coldstart_fallback_count,
-                    json.dumps(wm_snapshot, sort_keys=True),
-                    json.dumps(quarantine_snapshot, sort_keys=True),
-                    batch.batch_fingerprint,
-                    prev_hash,
-                    lineage_hash,
-                    ts_ms,
-                ),
-            )
-            commit_seq = int(cur.lastrowid or 0)
+        if conn is None:
+            with self._db.transaction() as write_conn:
+                return self._insert_lineage_commit(
+                    write_conn, batch, wm_snapshot, quarantine_snapshot, effective_hash, ts_ms
+                )
+        return self._insert_lineage_commit(
+            conn, batch, wm_snapshot, quarantine_snapshot, effective_hash, ts_ms
+        )
+
+    def _insert_lineage_commit(
+        self,
+        conn: sqlite3.Connection,
+        batch: AssembledCtrBatch,
+        wm_snapshot: dict[str, int],
+        quarantine_snapshot: dict[str, object],
+        effective_hash: str,
+        ts_ms: int,
+    ) -> LineageCommitRecord:
+        head_row = conn.execute(
+            """
+            SELECT lineage_hash
+            FROM feast_lineage_commits
+            ORDER BY commit_seq DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        prev_hash = (
+            str(head_row["lineage_hash"])
+            if head_row is not None
+            else GENESIS_LINEAGE_HASH
+        )
+        lineage_hash = compute_lineage_hash(
+            batch_id=batch.batch_id,
+            operator_name=batch.operator_name,
+            operator_version=batch.operator_version,
+            config_hash=effective_hash,
+            request_count=len(batch.rows),
+            future_leak_blocked_count=batch.total_future_leak_blocked,
+            quarantined_excluded_count=batch.total_quarantined_excluded,
+            coldstart_fallback_count=batch.coldstart_fallback_count,
+            watermarks_snapshot=wm_snapshot,
+            quarantine_snapshot=quarantine_snapshot,
+            batch_fingerprint=batch.batch_fingerprint,
+            prev_lineage_hash=prev_hash,
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO feast_lineage_commits (
+                batch_id, operator_name, operator_version, config_hash,
+                request_count, future_leak_blocked_count,
+                quarantined_excluded_count, coldstart_fallback_count,
+                watermarks_json, quarantine_snapshot_json,
+                batch_fingerprint, prev_lineage_hash, lineage_hash,
+                created_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                batch.batch_id,
+                batch.operator_name,
+                batch.operator_version,
+                effective_hash,
+                len(batch.rows),
+                batch.total_future_leak_blocked,
+                batch.total_quarantined_excluded,
+                batch.coldstart_fallback_count,
+                json.dumps(wm_snapshot, sort_keys=True),
+                json.dumps(quarantine_snapshot, sort_keys=True),
+                batch.batch_fingerprint,
+                prev_hash,
+                lineage_hash,
+                ts_ms,
+            ),
+        )
+        commit_seq = int(cur.lastrowid or 0)
 
         record = LineageCommitRecord(
             commit_seq=commit_seq,

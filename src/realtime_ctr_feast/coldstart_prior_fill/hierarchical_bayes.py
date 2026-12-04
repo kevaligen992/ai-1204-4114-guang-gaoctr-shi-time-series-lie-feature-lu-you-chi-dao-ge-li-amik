@@ -66,7 +66,9 @@ def resolve_hierarchical_prior(
 
     for level, entity_id, tier, strength in chain:
         node = hierarchy_index.get((level, entity_id))
-        if node is not None and node.impressions > 0:
+        # Retired nodes are withdrawn entities / ancestor priors built solely from them:
+        # skip them so cold-start resolution climbs to the next still-valid ancestor.
+        if node is not None and not node.retired and node.impressions > 0:
             current_prior, _ = beta_binomial_posterior_mean(
                 impressions=node.impressions,
                 clicks=node.clicks,
@@ -77,8 +79,12 @@ def resolve_hierarchical_prior(
                 active_tier = tier
 
     ad_node = hierarchy_index.get(("ad", ad_id))
-    ad_impr = ad_node.impressions if ad_node is not None else 0
-    ad_clicks = ad_node.clicks if ad_node is not None else 0
+    if ad_node is not None and not ad_node.retired:
+        ad_impr = ad_node.impressions
+        ad_clicks = ad_node.clicks
+    else:
+        ad_impr = 0
+        ad_clicks = 0
     return current_prior, active_tier, ad_impr, ad_clicks
 
 

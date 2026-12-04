@@ -10,8 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from realtime_ctr_feast.api import FeastRuntime
-from realtime_ctr_feast.coldstart_prior_fill import PriorHierarchyNode
-from realtime_ctr_feast.core import OperatorConflictError, load_feast_config, read_json_file
+from realtime_ctr_feast.coldstart_prior_fill import (
+    PriorContribution,
+    PriorHierarchyNode,
+    WithdrawalScopePolicy,
+    WithdrawalStatus,
+)
+from realtime_ctr_feast.core import (
+    FeastError,
+    OperatorConflictError,
+    load_feast_config,
+    read_json_file,
+)
 from realtime_ctr_feast.event_watermark_intake import AdStreamEvent
 from realtime_ctr_feast.operator_version_router import OperatorVersionSpec
 from realtime_ctr_feast.sequence_window_agg import AdServeRequest
@@ -181,6 +191,11 @@ def _cmd_ingest_events(args: argparse.Namespace) -> dict[str, Any]:
         if isinstance(data.get("prior_hierarchy"), list):
             nodes = [PriorHierarchyNode.from_dict(p) for p in data["prior_hierarchy"]]
             runtime.coldstart.upsert_priors(nodes)
+        if isinstance(data.get("prior_contributions"), list):
+            contribs = [
+                PriorContribution.from_dict(c) for c in data["prior_contributions"]
+            ]
+            runtime.coldstart.upsert_contributions(contribs)
         events = [AdStreamEvent.from_dict(e) for e in data.get("events", [])]
         return runtime.ingest_and_quarantine(
             events=events,
@@ -222,6 +237,8 @@ def _cmd_assemble(args: argparse.Namespace) -> dict[str, Any]:
     requests = [AdServeRequest.from_dict(r) for r in raw_reqs]
     runtime = FeastRuntime(db_path=args.db, config=load_feast_config(args.config))
     try:
+        # Unfinished withdrawals block every batch publication path.
+        runtime.coordinator.guard_no_pending_withdrawal()
         if args.verify_parity:
             batch, parity = runtime.packager.verify_batch_single_parity(
                 operator_name=args.operator,
@@ -236,10 +253,12 @@ def _cmd_assemble(args: argparse.Namespace) -> dict[str, Any]:
                 batch_id=args.batch_id,
             )
             parity_payload = None
-        commit = runtime.lineage.record_batch_lineage(batch)
+        receipt = runtime.coordinator.publish_batch(batch, requests)
+        commit = runtime.lineage.get_commit_by_batch_id(batch.batch_id)
         return {
             "batch": batch.to_dict(),
-            "lineage_commit": commit.to_dict(),
+            "lineage_commit": commit.to_dict() if commit is not None else None,
+            "publication": receipt.to_dict(),
             "parity_check": parity_payload,
         }
     finally:
@@ -259,6 +278,40 @@ def _cmd_lineage(args: argparse.Namespace) -> dict[str, Any]:
             "commits": [c.to_dict() for c in commits],
             "audit_verification": runtime.lineage.verify_audit_chain().to_dict(),
             "diff": diff_payload,
+        }
+    finally:
+        runtime.close()
+
+
+def _cmd_withdraw(args: argparse.Namespace) -> dict[str, Any]:
+    """Stage, complete, roll back, or list advertiser withdrawal recalculations."""
+    runtime = FeastRuntime(db_path=args.db, config=load_feast_config(args.config))
+    try:
+        if args.action == "begin":
+            record = runtime.coldstart.begin_withdrawal(
+                advertiser_id=args.advertiser,
+                scope_policy=WithdrawalScopePolicy(args.scope_policy),
+                withdrawal_id=args.withdrawal_id,
+            )
+            return {"withdrawal": record.to_dict()}
+        if args.action == "complete":
+            record = runtime.coldstart.complete_withdrawal(args.withdrawal_id)
+            return {"withdrawal": record.to_dict()}
+        if args.action == "rollback":
+            record = runtime.coldstart.rollback_withdrawal(args.withdrawal_id)
+            return {"withdrawal": record.to_dict()}
+        records = runtime.coldstart.list_withdrawals()
+        return {
+            "withdrawals": [r.to_dict() for r in records],
+            "pending_withdrawal_ids": [
+                r.withdrawal_id
+                for r in records
+                if r.status is WithdrawalStatus.PENDING
+            ],
+            "withdrawn_advertiser_ids": sorted(
+                runtime.coldstart.withdrawn_advertiser_ids()
+            ),
+            "publications": runtime.coordinator.list_publications(),
         }
     finally:
         runtime.close()
@@ -299,27 +352,58 @@ def build_parser() -> argparse.ArgumentParser:
     p_lin.add_argument("--from-batch", default=None)
     p_lin.add_argument("--to-batch", default=None)
 
+    p_wd = sub.add_parser(
+        "withdraw",
+        help="Stage/complete/roll back advertiser withdrawal recalculation, or list records",
+    )
+    p_wd.add_argument("--db", required=True)
+    p_wd.add_argument(
+        "--action",
+        choices=("begin", "complete", "rollback", "list"),
+        default="list",
+    )
+    p_wd.add_argument("--advertiser", default=None)
+    p_wd.add_argument("--withdrawal-id", default=None)
+    p_wd.add_argument(
+        "--scope-policy",
+        choices=("scoped", "recompute"),
+        default="scoped",
+    )
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "demo":
-        output = run_demo_scenario()
-    elif args.command == "degraded":
-        output = run_degraded_scenario()
-    elif args.command == "ingest-events":
-        output = _cmd_ingest_events(args)
-    elif args.command == "switch-operator":
-        output = _cmd_switch_operator(args)
-    elif args.command == "assemble":
-        output = _cmd_assemble(args)
-    elif args.command == "lineage":
-        output = _cmd_lineage(args)
-    else:
-        parser.error(f"Unsupported command: {args.command}")
-        return 2
+    try:
+        if args.command == "demo":
+            output = run_demo_scenario()
+        elif args.command == "degraded":
+            output = run_degraded_scenario()
+        elif args.command == "ingest-events":
+            output = _cmd_ingest_events(args)
+        elif args.command == "switch-operator":
+            output = _cmd_switch_operator(args)
+        elif args.command == "assemble":
+            output = _cmd_assemble(args)
+        elif args.command == "lineage":
+            output = _cmd_lineage(args)
+        elif args.command == "withdraw":
+            output = _cmd_withdraw(args)
+        else:
+            parser.error(f"Unsupported command: {args.command}")
+            return 2
+    except FeastError as exc:
+        sys.stdout.write(
+            json.dumps(
+                {"error": str(exc), "error_type": type(exc).__name__},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+        return 1
     sys.stdout.write(json.dumps(output, ensure_ascii=False, indent=2) + "\n")
     return 0
 

@@ -19,6 +19,66 @@ class FallbackTier(str, Enum):
     GLOBAL_PRIOR = "global_prior"
 
 
+class WithdrawalScopePolicy(str, Enum):
+    """Adjudication policy for shared ancestor priors when an advertiser is withdrawn."""
+
+    SCOPED = "scoped"
+    RECOMPUTE = "recompute"
+
+
+class WithdrawalStatus(str, Enum):
+    """Lifecycle state of an advertiser withdrawal recalculation request."""
+
+    PENDING = "pending"
+    COMPLETED = "completed"
+    ROLLED_BACK = "rolled_back"
+
+
+@dataclass(frozen=True)
+class PriorContribution:
+    """Per-advertiser contribution slice backing an aggregated hierarchical prior node."""
+
+    entity_level: str
+    entity_id: str
+    advertiser_id: str
+    impressions: int
+    clicks: int
+    updated_ts_ms: int = 0
+
+    def __post_init__(self) -> None:
+        if self.impressions < 0 or self.clicks < 0:
+            raise ColdStartPriorError(
+                f"contribution impressions/clicks must be non-negative, got "
+                f"({self.impressions}, {self.clicks})"
+            )
+        if self.clicks > self.impressions and self.impressions > 0:
+            raise ColdStartPriorError(
+                f"contribution clicks ({self.clicks}) cannot exceed impressions "
+                f"({self.impressions})"
+            )
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "PriorContribution":
+        return cls(
+            entity_level=str(raw["entity_level"]).strip().lower(),
+            entity_id=str(raw["entity_id"]),
+            advertiser_id=str(raw["advertiser_id"]),
+            impressions=int(raw.get("impressions", 0)),
+            clicks=int(raw.get("clicks", 0)),
+            updated_ts_ms=int(raw.get("updated_ts_ms", 0)),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity_level": self.entity_level,
+            "entity_id": self.entity_id,
+            "advertiser_id": self.advertiser_id,
+            "impressions": self.impressions,
+            "clicks": self.clicks,
+            "updated_ts_ms": self.updated_ts_ms,
+        }
+
+
 @dataclass(frozen=True)
 class PriorHierarchyNode:
     """Aggregated impression/click prior statistics for an entity node in the ad hierarchy."""
@@ -30,6 +90,7 @@ class PriorHierarchyNode:
     impressions: int
     clicks: int
     updated_ts_ms: int = 0
+    retired: bool = False
 
     def __post_init__(self) -> None:
         valid_levels = {"ad", "campaign", "advertiser", "category", "global"}
@@ -54,6 +115,7 @@ class PriorHierarchyNode:
             impressions=int(raw.get("impressions", 0)),
             clicks=int(raw.get("clicks", 0)),
             updated_ts_ms=int(raw.get("updated_ts_ms", 0)),
+            retired=bool(raw.get("retired", False)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,6 +127,67 @@ class PriorHierarchyNode:
             "impressions": self.impressions,
             "clicks": self.clicks,
             "updated_ts_ms": self.updated_ts_ms,
+            "retired": self.retired,
+        }
+
+
+@dataclass(frozen=True)
+class WithdrawalAffectedNode:
+    """Recalculation decision recorded for a single hierarchy node touched by a withdrawal."""
+
+    entity_level: str
+    entity_id: str
+    action: str
+    policy: str
+    before_impressions: int
+    before_clicks: int
+    after_impressions: int
+    after_clicks: int
+    sole_contributor: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity_level": self.entity_level,
+            "entity_id": self.entity_id,
+            "action": self.action,
+            "policy": self.policy,
+            "before_impressions": self.before_impressions,
+            "before_clicks": self.before_clicks,
+            "after_impressions": self.after_impressions,
+            "after_clicks": self.after_clicks,
+            "sole_contributor": self.sole_contributor,
+        }
+
+
+@dataclass(frozen=True)
+class WithdrawalRecord:
+    """Audit record describing one advertiser withdrawal recalculation and its scope adjudication."""
+
+    withdrawal_id: str
+    advertiser_id: str
+    scope_policy: WithdrawalScopePolicy
+    status: WithdrawalStatus
+    affected_nodes: tuple[WithdrawalAffectedNode, ...]
+    retired_node_keys: tuple[str, ...]
+    shared_preserved_node_keys: tuple[str, ...]
+    revoked_impressions: int
+    revoked_clicks: int
+    requested_at_ms: int
+    completed_at_ms: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "withdrawal_id": self.withdrawal_id,
+            "advertiser_id": self.advertiser_id,
+            "scope_policy": self.scope_policy.value,
+            "status": self.status.value,
+            "affected_nodes": [n.to_dict() for n in self.affected_nodes],
+            "retired_node_keys": list(self.retired_node_keys),
+            "shared_preserved_node_keys": list(self.shared_preserved_node_keys),
+            "revoked_impressions": self.revoked_impressions,
+            "revoked_clicks": self.revoked_clicks,
+            "requested_at_ms": self.requested_at_ms,
+            "completed_at_ms": self.completed_at_ms,
         }
 
 

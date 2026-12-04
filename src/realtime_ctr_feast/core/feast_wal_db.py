@@ -37,6 +37,14 @@ class BatchParityError(FeastError):
     """Raised when batched masked feature outputs diverge from single-request evaluation."""
 
 
+class WithdrawalError(FeastError):
+    """Raised when an advertiser withdrawal request is malformed or violates recalculation guards."""
+
+
+class BatchPublishError(FeastError):
+    """Raised when a batch cannot be atomically published alongside a pending withdrawal recalculation."""
+
+
 @dataclass(frozen=True)
 class FeastConfig:
     """Immutable runtime settings loaded from configs/ctr_feast.json."""
@@ -201,7 +209,44 @@ CREATE TABLE IF NOT EXISTS ctr_prior_hierarchy (
     impressions INTEGER NOT NULL,
     clicks INTEGER NOT NULL,
     updated_ts_ms INTEGER NOT NULL,
+    retired INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (entity_level, entity_id)
+);
+
+CREATE TABLE IF NOT EXISTS ctr_prior_contributions (
+    entity_level TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    advertiser_id TEXT NOT NULL,
+    impressions INTEGER NOT NULL,
+    clicks INTEGER NOT NULL,
+    updated_ts_ms INTEGER NOT NULL,
+    PRIMARY KEY (entity_level, entity_id, advertiser_id)
+);
+CREATE INDEX IF NOT EXISTS idx_prior_contrib_advertiser
+    ON ctr_prior_contributions (advertiser_id);
+
+CREATE TABLE IF NOT EXISTS advertiser_withdrawals (
+    withdrawal_id TEXT PRIMARY KEY,
+    advertiser_id TEXT NOT NULL,
+    scope_policy TEXT NOT NULL,
+    status TEXT NOT NULL,
+    affected_nodes_json TEXT NOT NULL,
+    retired_node_keys_json TEXT NOT NULL,
+    shared_preserved_node_keys_json TEXT NOT NULL,
+    revoked_impressions INTEGER NOT NULL,
+    revoked_clicks INTEGER NOT NULL,
+    requested_at_ms INTEGER NOT NULL,
+    completed_at_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_withdrawal_advertiser
+    ON advertiser_withdrawals (advertiser_id);
+
+CREATE TABLE IF NOT EXISTS ctr_batch_publications (
+    batch_id TEXT PRIMARY KEY,
+    lineage_commit_seq INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    withdrawal_id TEXT,
+    published_at_ms INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS feast_lineage_commits (

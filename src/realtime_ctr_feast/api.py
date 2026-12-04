@@ -14,16 +14,24 @@ from typing import Any
 
 from realtime_ctr_feast.coldstart_prior_fill import (
     ColdStartPriorFillService,
+    PriorContribution,
     PriorHierarchyNode,
+    WithdrawalScopePolicy,
+    WithdrawalStatus,
 )
 from realtime_ctr_feast.core import (
+    BatchPublishError,
     FeastConfig,
     FeastError,
     FeastWalDatabase,
     OperatorConflictError,
+    WithdrawalError,
     load_feast_config,
 )
-from realtime_ctr_feast.ctr_batch_packager import CtrBatchPackagerService
+from realtime_ctr_feast.ctr_batch_packager import (
+    CtrBatchPackagerService,
+    WithdrawalBatchCoordinator,
+)
 from realtime_ctr_feast.event_watermark_intake import (
     AdStreamEvent,
     WatermarkIntakeService,
@@ -45,6 +53,11 @@ ROUTE_DIRECTORY: tuple[dict[str, str], ...] = (
     {"method": "POST", "path": "/api/events/ingest", "summary": "Ingest ad events and quarantine late clicks"},
     {"method": "POST", "path": "/api/operators/activate", "summary": "Register or activate CTR feature operator version"},
     {"method": "POST", "path": "/api/features/assemble", "summary": "Assemble leak-free CTR feature batch and record lineage"},
+    {"method": "POST", "path": "/api/withdrawals/begin", "summary": "Stage an advertiser withdrawal recalculation (blocks publication until finished)"},
+    {"method": "POST", "path": "/api/withdrawals/complete", "summary": "Apply adjudicated withdrawal recalculation atomically"},
+    {"method": "POST", "path": "/api/withdrawals/rollback", "summary": "Cancel a pending withdrawal without mutating priors"},
+    {"method": "POST", "path": "/api/batches/publish", "summary": "Publish a batch with withdrawal guards, optionally atomically withdrawing first"},
+    {"method": "GET", "path": "/api/withdrawals", "summary": "List withdrawal recalculation records and batch publications"},
     {"method": "GET", "path": "/api/lineage", "summary": "Query chained feature-batch lineage and audit status"},
 )
 
@@ -92,6 +105,11 @@ class FeastRuntime:
             quarantine_service=self.quarantine,
             router_service=self.router,
             manifest_path=manifest_path,
+        )
+        self.coordinator = WithdrawalBatchCoordinator(
+            db=self.db,
+            coldstart_service=self.coldstart,
+            lineage_service=self.lineage,
         )
         if bootstrap_default_operator and self.config.default_operator:
             default_spec = OperatorVersionSpec.from_dict(self.config.default_operator)
@@ -162,6 +180,11 @@ def dispatch_feast(
             if isinstance(priors_raw, list) and priors_raw:
                 nodes = [PriorHierarchyNode.from_dict(p) for p in priors_raw]
                 priors_upserted = runtime.coldstart.upsert_priors(nodes)
+            contribs_raw = payload.get("prior_contributions", [])
+            contribs_upserted = 0
+            if isinstance(contribs_raw, list) and contribs_raw:
+                contribs = [PriorContribution.from_dict(c) for c in contribs_raw]
+                contribs_upserted = runtime.coldstart.upsert_contributions(contribs)
             allowed_lateness = payload.get("allowed_lateness_ms")
             result = runtime.ingest_and_quarantine(
                 events=events,
@@ -170,6 +193,7 @@ def dispatch_feast(
                 else None,
             )
             result["priors_upserted"] = priors_upserted
+            result["prior_contributions_upserted"] = contribs_upserted
             return HTTPStatus.OK, result
 
         if verb == "POST" and path == "/api/operators/activate":
@@ -205,6 +229,9 @@ def dispatch_feast(
             requests = [AdServeRequest.from_dict(r) for r in raw_requests]
             verify_parity = bool(payload.get("verify_parity", False))
             batch_id = payload.get("batch_id")
+            # Pending withdrawals block every publication path: an unfinished
+            # recalculation can never be emitted as an effective batch result.
+            runtime.coordinator.guard_no_pending_withdrawal()
             if verify_parity:
                 batch, parity = runtime.packager.verify_batch_single_parity(
                     operator_name=op_name,
@@ -219,11 +246,134 @@ def dispatch_feast(
                     batch_id=str(batch_id) if batch_id else None,
                 )
                 parity_dict = None
-            commit = runtime.lineage.record_batch_lineage(batch)
+            receipt = runtime.coordinator.publish_batch(batch, requests)
+            commit = runtime.lineage.get_commit_by_batch_id(batch.batch_id)
             return HTTPStatus.OK, {
                 "batch": batch.to_dict(),
-                "lineage_commit": commit.to_dict(),
+                "lineage_commit": commit.to_dict() if commit is not None else None,
+                "publication": receipt.to_dict(),
                 "parity_check": parity_dict,
+            }
+
+        if verb == "POST" and path == "/api/withdrawals/begin":
+            advertiser_id = str(payload.get("advertiser_id", "")).strip()
+            if not advertiser_id:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "'advertiser_id' is required for a withdrawal"
+                }
+            policy = WithdrawalScopePolicy(
+                str(payload.get("scope_policy", "scoped")).strip().lower()
+            )
+            record = runtime.coldstart.begin_withdrawal(
+                advertiser_id=advertiser_id,
+                scope_policy=policy,
+                withdrawal_id=payload.get("withdrawal_id"),
+                requested_at_ms=int(payload["requested_at_ms"])
+                if payload.get("requested_at_ms") is not None
+                else None,
+            )
+            return HTTPStatus.OK, {"withdrawal": record.to_dict()}
+
+        if verb == "POST" and path == "/api/withdrawals/complete":
+            withdrawal_id = str(payload.get("withdrawal_id", "")).strip()
+            if not withdrawal_id:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "'withdrawal_id' is required to complete a withdrawal"
+                }
+            record = runtime.coldstart.complete_withdrawal(
+                withdrawal_id=withdrawal_id,
+                completed_at_ms=int(payload["completed_at_ms"])
+                if payload.get("completed_at_ms") is not None
+                else None,
+            )
+            return HTTPStatus.OK, {"withdrawal": record.to_dict()}
+
+        if verb == "POST" and path == "/api/withdrawals/rollback":
+            withdrawal_id = str(payload.get("withdrawal_id", "")).strip()
+            if not withdrawal_id:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "'withdrawal_id' is required to roll back a withdrawal"
+                }
+            record = runtime.coldstart.rollback_withdrawal(
+                withdrawal_id=withdrawal_id,
+                rolled_back_at_ms=int(payload["rolled_back_at_ms"])
+                if payload.get("rolled_back_at_ms") is not None
+                else None,
+            )
+            return HTTPStatus.OK, {"withdrawal": record.to_dict()}
+
+        if verb == "POST" and path == "/api/batches/publish":
+            op_name = str(payload.get("operator_name", "ctr_seq_v1"))
+            raw_requests = payload.get("requests", [])
+            if not isinstance(raw_requests, list) or not raw_requests:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "'requests' must be a non-empty JSON array"
+                }
+            requests = [AdServeRequest.from_dict(r) for r in raw_requests]
+            verify_parity = bool(payload.get("verify_parity", False))
+            batch_id = payload.get("batch_id")
+            if verify_parity:
+                batch, parity = runtime.packager.verify_batch_single_parity(
+                    operator_name=op_name,
+                    requests=requests,
+                    batch_id=str(batch_id) if batch_id else None,
+                )
+                parity_dict = parity.to_dict()
+            else:
+                batch = runtime.packager.assemble_batch(
+                    operator_name=op_name,
+                    requests=requests,
+                    batch_id=str(batch_id) if batch_id else None,
+                )
+                parity_dict = None
+
+            withdraw_payload = payload.get("withdraw_advertiser")
+            if isinstance(withdraw_payload, dict):
+                # Atomic joint submission: withdrawal recalculation + batch publish
+                # commit together; any failure rolls back the whole unit.
+                advertiser_id = str(withdraw_payload.get("advertiser_id", "")).strip()
+                if not advertiser_id:
+                    return HTTPStatus.BAD_REQUEST, {
+                        "error": "'withdraw_advertiser.advertiser_id' is required"
+                    }
+                policy = WithdrawalScopePolicy(
+                    str(withdraw_payload.get("scope_policy", "scoped")).strip().lower()
+                )
+                receipt = runtime.coordinator.withdraw_then_publish(
+                    advertiser_id=advertiser_id,
+                    batch=batch,
+                    requests=requests,
+                    scope_policy=policy,
+                    withdrawal_id=withdraw_payload.get("withdrawal_id"),
+                )
+            else:
+                receipt = runtime.coordinator.publish_batch(batch, requests)
+            commit = runtime.lineage.get_commit_by_batch_id(batch.batch_id)
+            return HTTPStatus.OK, {
+                "batch": batch.to_dict(),
+                "lineage_commit": commit.to_dict() if commit is not None else None,
+                "publication": receipt.to_dict(),
+                "parity_check": parity_dict,
+            }
+
+        if verb == "GET" and path == "/api/withdrawals":
+            advertiser_id = query.get("advertiser_id", [None])[0]
+            status_filter = query.get("status", [None])[0]
+            status = WithdrawalStatus(status_filter) if status_filter else None
+            records = runtime.coldstart.list_withdrawals(
+                advertiser_id=advertiser_id,
+                status=status,
+            )
+            return HTTPStatus.OK, {
+                "withdrawals": [r.to_dict() for r in records],
+                "publications": runtime.coordinator.list_publications(),
+                "withdrawn_advertiser_ids": sorted(runtime.coldstart.withdrawn_advertiser_ids()),
+                "pending_withdrawal_ids": [
+                    w.withdrawal_id
+                    for w in runtime.coldstart.list_withdrawals(
+                        status=WithdrawalStatus.PENDING
+                    )
+                ],
             }
 
         if verb == "GET" and path == "/api/lineage":
@@ -248,6 +398,10 @@ def dispatch_feast(
 
     except OperatorConflictError as exc:
         return HTTPStatus.CONFLICT, {"error": str(exc), "error_type": type(exc).__name__}
+    except BatchPublishError as exc:
+        return HTTPStatus.CONFLICT, {"error": str(exc), "error_type": type(exc).__name__}
+    except WithdrawalError as exc:
+        return HTTPStatus.BAD_REQUEST, {"error": str(exc), "error_type": type(exc).__name__}
     except FeastError as exc:
         return HTTPStatus.BAD_REQUEST, {"error": str(exc), "error_type": type(exc).__name__}
     except (KeyError, ValueError, TypeError) as exc:

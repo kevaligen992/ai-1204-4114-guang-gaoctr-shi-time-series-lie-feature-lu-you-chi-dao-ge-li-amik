@@ -11,6 +11,7 @@
 - **特征算子版本路由（`operator_version_router`）**：校验同名算子半开生效窗口无重叠冲突，并以规范化参数 `config_hash` 作为路由缓存键，在版本切换或参数变更时自动失效旧缓存。
 - **Point-in-Time 序列聚合与 Welford 缩放（`sequence_window_agg`）**：严格拦截 `event_ts_ms >= request_ts_ms` 的未来事件，采用 Welford 单遍方差递推稳定处理大偏移与零方差停留时长序列。
 - **层级贝叶斯冷启动兜底（`coldstart_prior_fill`）**：沿 `ad -> campaign -> advertiser -> category -> global` 层级收缩估计平滑 CTR，附带回退层级标记，并支持零正例切片安全评估。
+- **广告主撤权重算与共享先验裁决（`withdrawal_recalc` / `WithdrawalBatchCoordinator`）**：基于按广告主拆分的贡献台账，在 `scoped`（保留共享上级先验、仅退役独占节点，无关广告主冷启不漂移）与 `recompute`（精确扣减份额）两种策略下重算；撤权两阶段 `pending/completed/rolled_back` 阻断未完成发布，撤权后批次拒绝直接点击与退役先验，撤权与批次发布支持同事务原子提交，历史批次血缘只追加、可复现。
 - **动态掩码批次打包（`ctr_batch_packager`）**：对变长行为序列执行右填充与显式 1/0 有效位掩码归约，保证批量特征组装与单条请求推理结果精确等价。
 - **链式血缘审计日志（`feast_lineage_log`）**：将各通道水位快照、隔离表统计、激活算子版本及 `config_hash` 写入链式 SHA-256 血缘表与原子 JSON 清单，支持版本切换差异对比与篡改检测。
 
@@ -30,6 +31,11 @@ PYTHONPATH=src python3 -m realtime_ctr_feast.cli demo
 
 # 脏数据/退化场景：时间穿越拦截、大偏移 Welford、零点击冷启动、窗口冲突、批单条等价校验
 PYTHONPATH=src python3 -m realtime_ctr_feast.cli degraded
+
+# 广告主撤权重算：begin 暂存（阻断发布）-> complete 应用 / rollback 回滚 -> list 审计
+PYTHONPATH=src python3 -m realtime_ctr_feast.cli withdraw --db /tmp/feast.sqlite3 --action begin --advertiser adv_x --scope-policy scoped
+PYTHONPATH=src python3 -m realtime_ctr_feast.cli withdraw --db /tmp/feast.sqlite3 --action complete --withdrawal-id <wd_id>
+PYTHONPATH=src python3 -m realtime_ctr_feast.cli withdraw --db /tmp/feast.sqlite3
 ```
 
 ### 3. 启动 HTTP 服务

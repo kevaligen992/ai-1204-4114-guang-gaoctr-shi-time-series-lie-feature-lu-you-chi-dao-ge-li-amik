@@ -7,11 +7,17 @@ from realtime_ctr_feast.ctr_batch_packager.contracts import (
     ParityCheckSummary,
 )
 from realtime_ctr_feast.ctr_batch_packager.service import CtrBatchPackagerService
+from realtime_ctr_feast.ctr_batch_packager.withdrawal_coordinator import (
+    BatchPublicationReceipt,
+    WithdrawalBatchCoordinator,
+)
 
 __all__ = [
     "AssembledCtrBatch",
+    "BatchPublicationReceipt",
     "CtrBatchPackagerService",
     "CtrFeatureRow",
     "PaddedSequenceTensor",
     "ParityCheckSummary",
+    "WithdrawalBatchCoordinator",
 ]
